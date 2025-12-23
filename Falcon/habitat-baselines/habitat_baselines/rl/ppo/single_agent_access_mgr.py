@@ -349,7 +349,19 @@ class SingleAgentAccessMgr(AgentAccessMgr):
         return ret
 
     def get_save_state(self):
-        return {"state_dict": self._actor_critic.state_dict()}
+        save_state = {"state_dict": self._actor_critic.state_dict()}
+
+        # Save optimizer state
+        if (hasattr(self, '_updater') and self._updater is not None and
+            hasattr(self._updater, 'optimizer') and self._updater.optimizer is not None):
+            save_state["optimizer_state"] = self._updater.optimizer.state_dict()
+
+        # Save learning rate scheduler state
+        if hasattr(self, '_lr_scheduler') and self._lr_scheduler is not None:
+            save_state["lr_scheduler_state"] = self._lr_scheduler.state_dict()
+            save_state["lr_scheduler_step"] = getattr(self._lr_scheduler, '_step_count', 0)
+
+        return save_state
 
     def eval(self):
         self._actor_critic.eval()
@@ -363,9 +375,23 @@ class SingleAgentAccessMgr(AgentAccessMgr):
 
     def load_state_dict(self, state: Dict) -> None:
         self._actor_critic.load_state_dict(state["state_dict"])
+
+        # Load optimizer state
         if self._updater is not None:
             self._updater.load_state_dict(state)
-            if "lr_sched_state" in state:
+            if ("optimizer_state" in state and hasattr(self._updater, 'optimizer') and
+                self._updater.optimizer is not None):
+                self._updater.optimizer.load_state_dict(state["optimizer_state"])
+
+        # Load learning rate scheduler state (support both old and new format)
+        if self._lr_scheduler is not None:
+            if "lr_scheduler_state" in state:
+                # New format
+                self._lr_scheduler.load_state_dict(state["lr_scheduler_state"])
+                if "lr_scheduler_step" in state:
+                    self._lr_scheduler._step_count = state["lr_scheduler_step"]
+            elif "lr_sched_state" in state:
+                # Old format (backward compatibility)
                 self._lr_scheduler.load_state_dict(state["lr_sched_state"])
 
     def after_update(self):

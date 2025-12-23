@@ -1,8 +1,110 @@
-huggingface/
-./data/
-./.history/
-submissions
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv
+
+# PyTorch Model Files
+*.pth
+*.pt
+*.ckpt
+*.tar
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IDEs
+.vscode/
+.idea/
 .idea
+*.swp
+*.swo
+*~
 .DS_Store
-claude.md
+
+# Logs and Databases
+*.log
+*.sql
+*.sqlite
+*.db
+
+# Training outputs and checkpoints
+Falcon/outputs/
+Falcon/evaluation/*/tb/
+Falcon/evaluation/*/video/
+Falcon/evaluation/*/checkpoints/*.pth
+!Falcon/evaluation/*/checkpoints/eval_*.pth
+
+# Data files (too large for git)
+data/
+./data/
+data/scene_datasets/
+data/datasets/
+*.json.gz
+*.glb
+*.basis
+*.ktx2
+
+# Pretrained models
+pretrained_model/
+Falcon/pretrained_model/
 Falcon/pretrained_model/pretrained_habitat3.pth
+huggingface/
+
+# Habitat-sim build artifacts
+habitat-sim/build/
+Falcon/habitat-sim/build/
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+.cache/
+tmp/
+.history/
+./.history/
+
+# TensorBoard
+events.out.tfevents.*
+
+# System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Large model files
+*.safetensors
+*.pth.tar
+
+# Submission files
+submissions/
+submissions/*.zip
+submissions/*.tar.gz
+
+# Documentation scratch files
+claude.md

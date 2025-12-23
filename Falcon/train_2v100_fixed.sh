@@ -22,6 +22,10 @@ export MKL_NUM_THREADS=8
 export VECLIB_MAXIMUM_THREADS=8
 export NUMEXPR_NUM_THREADS=8
 
+# PyTorch optimizations for FP16/AMP training speed
+export TORCH_CUDNN_V8_API_ENABLED=1
+export CUDNN_BENCHMARK=1
+
 # Set random seeds for reproducibility
 export PYTHONHASHSEED=42
 export HABITAT_SEED=42
@@ -51,6 +55,8 @@ echo ""
 echo "Optimizations:"
 echo "  ✓ num_environments: 16 (balanced performance and stability)"
 echo "  ✓ num_mini_batch: 8"
+echo "  ✓ FP16/AMP training enabled (use_amp: True)"
+echo "  ✓ CUDNN benchmark mode enabled"
 echo "  ✓ Dynamic social penalty system enabled"
 echo "  ✓ Warmup+cosine LR schedule with eta_min"
 echo "  ✓ Best checkpoint: Save only when success rate improves (>1%)"
@@ -74,17 +80,49 @@ print('✓ ResNet50 weights cached successfully')
 "
 echo ""
 
+# Create timestamped log file for Docker monitoring
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+LOG_FILE="/app/Falcon/training_${TIMESTAMP}.log"
+ERROR_LOG="/app/Falcon/training_error_${TIMESTAMP}.log"
+
+echo "🔄 开始训练，所有输出将记录到日志文件..."
+echo "📝 标准输出日志: $LOG_FILE"
+echo "📝 错误输出日志: $ERROR_LOG"
+echo "   使用 'tail -f $LOG_FILE' 查看训练进度"
+echo "   使用 'tail -f $ERROR_LOG' 查看错误信息"
+echo ""
+
 # Launch DD-PPO training with 2 processes (one per GPU)
 # Using torchrun (recommended) instead of deprecated torch.distributed.launch
+# 使用 tee 命令同时输出到终端和日志文件
 torchrun \
     --standalone \
     --nnodes=1 \
     --nproc_per_node=2 \
     --master_port=$MASTER_PORT \
     -m habitat_baselines.run \
-    --config-name=social_nav_v2/falcon_hm3d_train_2v100_optimized.yaml
+    --config-name=social_nav_v2/falcon_hm3d_train_2v100_optimized.yaml \
+    2> >(tee "$ERROR_LOG" >&2) | tee "$LOG_FILE"
+
+# 检查训练是否成功完成
+TRAIN_EXIT_CODE=${PIPESTATUS[0]}
 
 echo ""
 echo "=========================================="
-echo "Training completed!"
+if [ $TRAIN_EXIT_CODE -eq 0 ]; then
+    echo "✅ 训练成功完成!"
+    echo "📊 查看TensorBoard: tensorboard --logdir=evaluation/falcon/hm3d_2v100_optimized/tb"
+else
+    echo "❌ 训练异常退出 (退出码: $TRAIN_EXIT_CODE)"
+    echo "🔍 查看详细错误信息:"
+    echo "   tail -100 $ERROR_LOG"
+    echo "🔍 查看最后的训练日志:"
+    echo "   tail -100 $LOG_FILE"
+fi
+echo "📝 完整日志已保存:"
+echo "   标准输出: $LOG_FILE"
+echo "   错误输出: $ERROR_LOG"
 echo "=========================================="
+
+# 保留退出码供Docker检查
+exit $TRAIN_EXIT_CODE

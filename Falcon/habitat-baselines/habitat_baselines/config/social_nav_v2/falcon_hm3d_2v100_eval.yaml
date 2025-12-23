@@ -47,7 +47,8 @@ habitat:
       shuffle: False  # keep the same order for reproducible evaluation
   gym:
     obs_keys:
-      # Only include sensors needed for inference (no auxiliary task sensors)
+      # Match training config: RGB + Depth dual-stream input
+      - agent_0_articulated_agent_jaw_rgb
       - agent_0_articulated_agent_jaw_depth
       - agent_0_pointgoal_with_gps_compass
   task:
@@ -180,7 +181,7 @@ habitat_baselines:
       train_encoder: True
       reset_critic: True
 
-      # Full model backbone (must match training config)
-      backbone: resnet50
+      # Full model backbone (must match training config: dual_stream_fpn for RGB+Depth)
+      backbone: dual_stream_fpn
       rnn_type: LSTM
       num_recurrent_layers: 2

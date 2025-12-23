@@ -18,4 +18,13 @@ if __name__ == "__main__":
     }
 
     pretrained_state[0]['state_dict'] = filtered_pretrained_state_dict
+
+    # Remove optimizer state for evaluation (causes parameter group mismatch)
+    if 'optimizer_state' in pretrained_state[0]:
+        del pretrained_state[0]['optimizer_state']
+
+    # Remove LR scheduler state for evaluation
+    if 'lr_scheduler_state' in pretrained_state[0]:
+        del pretrained_state[0]['lr_scheduler_state']
+
     torch.save(pretrained_state, args.output_model_path)

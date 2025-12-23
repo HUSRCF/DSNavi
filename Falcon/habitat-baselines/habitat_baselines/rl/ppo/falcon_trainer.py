@@ -1050,6 +1050,15 @@ class FalconTrainer(BaseRLTrainer):
 
             self.envs.close()
 
+    def should_checkpoint(self) -> bool:
+        """
+        Simple checkpoint saving: every 10 updates
+        """
+        # Save every 10 updates
+        if self.num_updates_done % 10 == 0 and self.num_updates_done > 0:
+            return True
+        return False
+
     def _eval_checkpoint(
         self,
         checkpoint_path: str,

@@ -1,6 +1,8 @@
 #!/bin/bash
 # Resume training script for 2x V100 GPUs with DD-PPO
 # 恢复训练脚本 - 从最新checkpoint继续训练
+# Usage: ./resume_train_2v100.sh [checkpoint_number]
+# Example: ./resume_train_2v100.sh 165
 
 set -e
 
@@ -51,19 +53,46 @@ export MASTER_PORT=29500
 echo "Environment variables set for resumption..."
 echo ""
 
-# Check for resume state - container path mapping
+# Parse command line argument for specific checkpoint
+CHECKPOINT_NUM="$1"
 CHECKPOINT_DIR="/app/Falcon/evaluation/falcon/hm3d_2v100_optimized/checkpoints"
-RESUME_STATE="$CHECKPOINT_DIR/.habitat-resume-state.pth"
 
-if [ -f "$RESUME_STATE" ]; then
-    echo "✓ Found resume state: $RESUME_STATE"
-    ls -lah "$RESUME_STATE"
-    echo ""
+if [ -n "$CHECKPOINT_NUM" ]; then
+    # Manual checkpoint specified
+    SPECIFIC_CHECKPOINT="$CHECKPOINT_DIR/ckpt.${CHECKPOINT_NUM}.pth"
+    echo "🎯 Manual checkpoint specified: ckpt.${CHECKPOINT_NUM}.pth"
+
+    if [ -f "$SPECIFIC_CHECKPOINT" ]; then
+        echo "✓ Found target checkpoint: $SPECIFIC_CHECKPOINT"
+        ls -lah "$SPECIFIC_CHECKPOINT"
+
+        # Copy to latest.pth to override default resume behavior
+        echo "📋 Setting ckpt.${CHECKPOINT_NUM}.pth as latest.pth for resume..."
+        cp "$SPECIFIC_CHECKPOINT" "$CHECKPOINT_DIR/latest.pth"
+        echo "✓ Checkpoint override complete"
+    else
+        echo "❌ Target checkpoint not found: $SPECIFIC_CHECKPOINT"
+        echo "Available checkpoints:"
+        ls -la "$CHECKPOINT_DIR"/ckpt.*.pth | tail -10
+        exit 1
+    fi
 else
-    echo "❌ No resume state found at $RESUME_STATE"
-    echo "Available checkpoints:"
-    ls -la "$CHECKPOINT_DIR"
-    exit 1
+    # Auto-resume from latest state
+    RESUME_STATE="$CHECKPOINT_DIR/.habitat-resume-state.pth"
+
+    if [ -f "$RESUME_STATE" ]; then
+        echo "🔄 Auto-resume from latest state"
+        echo "✓ Found resume state: $RESUME_STATE"
+        ls -lah "$RESUME_STATE"
+    else
+        echo "❌ No resume state found at $RESUME_STATE"
+        echo "Available checkpoints:"
+        ls -la "$CHECKPOINT_DIR"/ckpt.*.pth | tail -5
+        echo ""
+        echo "💡 Tip: Use './resume_train_2v100.sh [number]' to resume from specific checkpoint"
+        echo "   Example: './resume_train_2v100.sh 165'"
+        exit 1
+    fi
 fi
 
 # Create timestamped log file
