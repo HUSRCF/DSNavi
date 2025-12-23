@@ -228,15 +228,98 @@ class MultiAgentNavReward(Measure):
         self._close_to_human_penalty = config.close_to_human_penalty
         self._facing_human_dis = config.facing_human_dis
 
+        # Hesitation-related hyperparameters
+        self._hesitation_penalty = getattr(config, "hesitation_penalty", -0.01)
+        self._hesitation_progress_threshold = getattr(
+            config, "hesitation_progress_threshold", 0.01
+        )
+        self._hesitation_steps_before_penalty = getattr(
+            config, "hesitation_steps_before_penalty", 5
+        )
+        self._hesitation_max_steps = getattr(
+            config, "hesitation_max_steps", 30
+        )
+        self._hesitation_penalty_min = getattr(
+            config, "hesitation_penalty_min", -0.2
+        )
+        self._hesitation_penalty_beta = getattr(
+            config, "hesitation_penalty_beta", 1.2
+        )
+        self._hesitation_safe_human_distance = getattr(
+            config, "hesitation_safe_human_distance", 2.5
+        )
+
+        # Elliptical penalty zone parameters
+        self._ellipse_forward_expansion = getattr(
+            config, 'ellipse_forward_expansion', 2.0
+        )
+        self._ellipse_backward_shrink = getattr(
+            config, 'ellipse_backward_shrink', 0.5
+        )
+        self._ellipse_velocity_threshold = getattr(
+            config, 'ellipse_velocity_threshold', 0.1
+        )
+        self._ellipse_velocity_scale = getattr(
+            config, 'ellipse_velocity_scale', 1.0
+        )
+
+        # Obstacle proximity penalty parameters
+        self._obstacle_proximity_penalty = getattr(
+            config, 'obstacle_proximity_penalty', -0.0015
+        )
+        self._obstacle_proximity_threshold = getattr(
+            config, 'obstacle_proximity_threshold', 1.0
+        )
+
         self._human_nums = 0
+        self._prev_robot_pos = None
+        self._prev_distance_to_target = None
+        self._no_progress_steps = 0
+
+        # Progressive social penalty parameters
+        self._social_penalty_schedule_enabled = getattr(
+            config, 'social_penalty_schedule_enabled', True
+        )
+        self._social_penalty_base_multiplier = getattr(
+            config, 'social_penalty_base_multiplier', 1.0
+        )
+        self._social_penalty_final_multiplier = getattr(
+            config, 'social_penalty_final_multiplier', 3.0
+        )
+        self._social_penalty_schedule_start = getattr(
+            config, 'social_penalty_schedule_start', 300
+        )
+        self._social_penalty_schedule_peak = getattr(
+            config, 'social_penalty_schedule_peak', 600
+        )
 
     def reset_metric(self, *args, episode, task, observations, **kwargs):
         if "human_num" in episode.info:
             self._human_nums = min(episode.info['human_num'], self._sim.num_articulated_agents - 1)
-        else: 
+        else:
             self._human_nums = 0
         self._metric = 0.0
+        self._prev_robot_pos = None
+        self._prev_distance_to_target = None
+        self._no_progress_steps = 0
         
+    def _get_social_penalty_multiplier(self, current_update):
+        if not self._social_penalty_schedule_enabled:
+            return self._social_penalty_base_multiplier
+
+        if current_update < self._social_penalty_schedule_start:
+            return self._social_penalty_base_multiplier
+        elif current_update >= self._social_penalty_schedule_peak:
+            return self._social_penalty_final_multiplier
+        else:
+            progress = (current_update - self._social_penalty_schedule_start) / (
+                self._social_penalty_schedule_peak - self._social_penalty_schedule_start
+            )
+            import math
+            smooth_factor = (1 - math.cos(math.pi * progress)) / 2
+            return (self._social_penalty_base_multiplier +
+                   (self._social_penalty_final_multiplier - self._social_penalty_base_multiplier) * smooth_factor)
+
     def _check_human_facing_robot(self, human_pos, robot_pos, human_idx):
         base_T = self._sim.get_agent_data(
             human_idx
@@ -246,6 +329,62 @@ class MultiAgentNavReward(Measure):
             > self._config.human_face_robot_threshold
         )
         return facing
+
+    def _calculate_elliptical_distance(self, robot_pos, human_pos, human_velocity, human_idx):
+        robot_2d = np.array([robot_pos[0], robot_pos[2]])
+        human_2d = np.array([human_pos[0], human_pos[2]])
+
+        velocity_magnitude = abs(human_velocity[0]) if len(human_velocity) > 0 else 0.0
+
+        if velocity_magnitude < self._ellipse_velocity_threshold:
+            return np.linalg.norm(robot_pos - human_pos, ord=2)
+
+        human_to_robot = robot_2d - human_2d
+        euclidean_distance = np.linalg.norm(human_to_robot)
+
+        if euclidean_distance < 1e-6:
+            return 0.0
+
+        human_agent_data = self._sim.get_agent_data(human_idx)
+        if hasattr(human_agent_data, 'articulated_agent'):
+            base_T = human_agent_data.articulated_agent.sim_obj.transformation
+            forward_3d = base_T.transform_vector(np.array([0, 0, -1]))
+            forward_2d = np.array([forward_3d[0], forward_3d[2]])
+            forward_2d = forward_2d / (np.linalg.norm(forward_2d) + 1e-6)
+        else:
+            forward_2d = human_to_robot / (euclidean_distance + 1e-6)
+
+        base_radius = self._facing_human_dis
+
+        forward_expansion = 1.0 + velocity_magnitude * self._ellipse_forward_expansion * self._ellipse_velocity_scale
+        r_forward = base_radius * forward_expansion
+
+        backward_shrink = 1.0 - velocity_magnitude * self._ellipse_backward_shrink * self._ellipse_velocity_scale
+        backward_shrink = max(backward_shrink, 0.3)
+        r_backward = base_radius * backward_shrink
+
+        r_side = base_radius
+
+        forward_component = np.dot(human_to_robot, forward_2d)
+        side_component = np.abs(np.dot(human_to_robot, np.array([-forward_2d[1], forward_2d[0]])))
+
+        if forward_component >= 0:
+            r_longitudinal = r_forward
+        else:
+            r_longitudinal = r_backward
+            forward_component = abs(forward_component)
+
+        normalized_forward = forward_component / r_longitudinal
+        normalized_side = side_component / r_side
+
+        ellipse_factor = np.sqrt(normalized_forward**2 + normalized_side**2)
+
+        if ellipse_factor < 1e-6:
+            return 0.0
+
+        effective_distance = euclidean_distance / ellipse_factor
+
+        return effective_distance
     
     def update_metric(self, *args, episode, task, observations, **kwargs):
 
@@ -264,31 +403,48 @@ class MultiAgentNavReward(Measure):
         ].get_metric()
         use_k_robot = f"agent_{self._robot_idx}_localization_sensor"
         robot_pos = np.array(observations[use_k_robot][:3])
+        if self._prev_distance_to_target is None:
+            progress = 0.0
+        else:
+            progress = self._prev_distance_to_target - distance_to_target
+        self._prev_distance_to_target = distance_to_target
 
+        min_human_distance = np.inf
         if distance_to_target > self._allow_distance:
-            human_dis = []
+            has_velocity_sensor = "human_velocity_sensor" in observations
+
             for i in range(self._human_nums):
                 use_k_human = f"agent_{i+1}_localization_sensor"
                 human_position = observations[use_k_human][:3]
 
-                if self._use_geo_distance:
-                    path = habitat_sim.ShortestPath()
-                    path.requested_start = robot_pos
-                    path.requested_end = human_position
-                    found_path = self._sim.pathfinder.find_path(path)
-                    if found_path:
-                        distance = self._sim.geodesic_distance(robot_pos, human_position)
+                if has_velocity_sensor:
+                    human_velocity = observations["human_velocity_sensor"][i][4:6]
+
+                    distance = self._calculate_elliptical_distance(
+                        robot_pos,
+                        human_position,
+                        human_velocity,
+                        human_idx=i+1
+                    )
+                else:
+                    if self._use_geo_distance:
+                        path = habitat_sim.ShortestPath()
+                        path.requested_start = robot_pos
+                        path.requested_end = human_position
+                        found_path = self._sim.pathfinder.find_path(path)
+                        if found_path:
+                            distance = self._sim.geodesic_distance(robot_pos, human_position)
+                        else:
+                            distance = np.linalg.norm(human_position - robot_pos, ord=2)
                     else:
                         distance = np.linalg.norm(human_position - robot_pos, ord=2)
-                else:
-                    distance = np.linalg.norm(human_position - robot_pos, ord=2)
-                human_dis.append(distance)
-            
-            # Apply penalties for being too close to humans
-            for distance in human_dis:
+
                 if distance < self._facing_human_dis:
                     penalty = self._close_to_human_penalty * np.exp(-distance / self._facing_human_dis)
                     social_nav_reward += penalty
+
+                if distance < min_human_distance:
+                    min_human_distance = distance
 
         # Component 3: Collision detection for two agents
         did_agents_collide = task.measurements.measures[
@@ -304,7 +460,24 @@ class MultiAgentNavReward(Measure):
         )
         if did_rearrange_collide:
             social_nav_reward += self._collide_scene_penalty
-        
+
+        # Component 4.5: Soft penalty for approaching static obstacles (depth-based)
+        depth_sensor_key = f"agent_{self._robot_idx}_articulated_agent_jaw_depth"
+        if depth_sensor_key in observations:
+            depth_obs = observations[depth_sensor_key]
+
+            min_depth = np.min(depth_obs)
+
+            max_depth = 10.0
+            if min_depth <= 1.0:
+                min_depth = min_depth * max_depth
+
+            if min_depth < self._obstacle_proximity_threshold:
+                obstacle_penalty = self._obstacle_proximity_penalty * np.exp(
+                    -min_depth / self._obstacle_proximity_threshold
+                )
+                social_nav_reward += obstacle_penalty
+
         # Component 5: Trajectory overlap penalty with time-based weighting
         if distance_to_target > self._allow_distance and "human_future_trajectory" in task.measurements.measures:
             human_future_trajectory_temp = task.measurements.measures['human_future_trajectory']._metric
@@ -314,6 +487,45 @@ class MultiAgentNavReward(Measure):
                     if np.sum((robot_pos - point) ** 2) < self._threshold_squared:
                         social_nav_reward += self._trajectory_cover_penalty * time_weight
                         break
+
+        # Component 6: Success bonus (episode-level shaping)
+        success_measure = task.measurements.measures[Success.cls_uuid].get_metric()
+        if success_measure > 0.0:
+            if not getattr(self, "_has_given_success_bonus", False):
+                social_nav_reward += self._success_bonus
+                self._has_given_success_bonus = True
+
+        # Component 7: Hesitation penalty based on long-term lack of progress
+        if distance_to_target > self._allow_distance:
+            if min_human_distance > self._hesitation_safe_human_distance:
+                if progress < self._hesitation_progress_threshold:
+                    self._no_progress_steps += 1
+                else:
+                    self._no_progress_steps = 0
+            else:
+                self._no_progress_steps = 0
+        else:
+            self._no_progress_steps = 0
+
+        if (
+            self._no_progress_steps
+            > self._hesitation_steps_before_penalty
+            and distance_to_target > self._allow_distance
+        ):
+            k = self._no_progress_steps - self._hesitation_steps_before_penalty
+            alpha = abs(self._hesitation_penalty)
+            beta = self._hesitation_penalty_beta
+            raw_penalty = -alpha * (beta**k - 1.0)
+            penalty = max(raw_penalty, self._hesitation_penalty_min)
+            social_nav_reward += penalty
+
+        if (
+            self._no_progress_steps > self._hesitation_max_steps
+            and distance_to_target > self._allow_distance
+        ):
+            task.should_end = True
+
+        self._prev_robot_pos = robot_pos.copy()
 
         self._metric = social_nav_reward
 
@@ -503,10 +715,23 @@ class MultiAgentNavReward(MeasurementConfig):
     facing_human_dis: float = 1.0
     human_face_robot_threshold: float = 0.5
     close_to_human_penalty: float = -0.025
-    trajectory_cover_penalty: float = -0.025 
-    cover_future_dis_thre: float = -0.05  
-    # Set the id of the agent
+    trajectory_cover_penalty: float = -0.025
+    cover_future_dis_thre: float = -0.05
+    hesitation_penalty: float = -0.01
+    success_bonus: float = 1.0
+    hesitation_progress_threshold: float = 0.01
+    hesitation_steps_before_penalty: int = 5
+    hesitation_max_steps: int = 30
+    hesitation_penalty_min: float = -0.2
+    hesitation_penalty_beta: float = 1.2
+    hesitation_safe_human_distance: float = 2.5
     robot_idx: int = 0
+    ellipse_forward_expansion: float = 2.0
+    ellipse_backward_shrink: float = 0.5
+    ellipse_velocity_threshold: float = 0.1
+    ellipse_velocity_scale: float = 1.0
+    obstacle_proximity_penalty: float = -0.0015
+    obstacle_proximity_threshold: float = 1.0
 
 @dataclass
 class DidMultiAgentsCollideConfig(MeasurementConfig):

@@ -18,7 +18,7 @@ defaults:
     - localization_sensor
     - human_num_sensor # for falcon
     - oracle_humanoid_future_trajectory # for falcon
-    # - human_velocity_sensor # DISABLED: Elliptical proximity penalty disabled (falls back to circular)
+    - human_velocity_sensor
   - _self_
 
 type: MultiAgentPointNavTask-v0
@@ -40,3 +40,16 @@ measurements:
     cover_future_dis_thre: 0.05
     robot_idx: 0
     facing_human_dis: 2.0
+    hesitation_penalty: -0.01
+    hesitation_progress_threshold: 0.01
+    hesitation_steps_before_penalty: 5
+    hesitation_max_steps: 30
+    hesitation_penalty_min: -0.2
+    hesitation_penalty_beta: 1.2
+    hesitation_safe_human_distance: 2.5
+    ellipse_forward_expansion: 2.0
+    ellipse_backward_shrink: 0.5
+    ellipse_velocity_threshold: 0.1
+    ellipse_velocity_scale: 1.0
+    obstacle_proximity_penalty: -0.0015
+    obstacle_proximity_threshold: 1.0
